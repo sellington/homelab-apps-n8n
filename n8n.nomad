@@ -19,7 +19,7 @@ job "n8n" {
       driver = "docker"
 
       config {
-        image = "n8nio/n8n:latest"
+        image = "n8nio/n8n@sha256:a2e51a9b96070acec18d378c04fa1a6711213b77f2b9e1f62fa0253e63c04462"
         force_pull = var.update
         ports = ["http"]
         volumes = [
