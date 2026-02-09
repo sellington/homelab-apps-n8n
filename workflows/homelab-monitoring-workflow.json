@@ -1,0 +1,517 @@
+{
+  "name": "Homelab Infrastructure Monitoring",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Start",
+      "type": "n8n-nodes-base.start",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "triggerTimes": {
+          "item": [
+            {
+              "mode": "everyDay",
+              "hour": 10,
+              "minute": 0
+            }
+          ]
+        },
+        "options": {
+          "timezone": "America/Los_Angeles"
+        }
+      },
+      "name": "Schedule - Morning Check",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "triggerTimes": {
+          "item": [
+            {
+              "mode": "everyDay",
+              "hour": 17,
+              "minute": 30
+            }
+          ]
+        },
+        "options": {
+          "timezone": "America/Los_Angeles"
+        }
+      },
+      "name": "Schedule - Evening Check",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "triggerTimes": {
+          "item": [
+            {
+              "mode": "everyDay",
+              "hour": 21,
+              "minute": 30
+            }
+          ]
+        },
+        "options": {
+          "timezone": "America/Los_Angeles"
+        }
+      },
+      "name": "Schedule - Night Check",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "report_type",
+              "value": "manual"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "mergeByIndex"
+      },
+      "name": "Merge Triggers",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://containers.lab.sellingtron.com/api/containers",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "name": "Get Container Data",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Get current timestamp\nconst now = new Date();\nconst timestamp = now.toISOString();\n\n// Process container data\nconst containers = items[0].json;\nconst processedContainers = containers.map(container => {\n  // Extract image name and tag\n  let imageName = container.image;\n  let imageTag = 'latest';\n  \n  if (imageName.includes(':')) {\n    const parts = imageName.split(':');\n    imageTag = parts[parts.length - 1];\n    imageName = parts.slice(0, parts.length - 1).join(':');\n  }\n  \n  return {\n    id: container.id,\n    name: container.name,\n    image: container.image,\n    imageName: imageName,\n    imageTag: imageTag,\n    status: container.status,\n    labels: container.labels,\n    timestamp: timestamp\n  };\n});\n\n// Group containers by status\nconst runningContainers = processedContainers.filter(c => c.status === 'running');\nconst stoppedContainers = processedContainers.filter(c => c.status !== 'running');\n\n// Create summary\nconst summary = {\n  timestamp: timestamp,\n  reportType: $node[\"Merge Triggers\"].json.report_type || \"scheduled\",\n  totalContainers: processedContainers.length,\n  runningContainers: runningContainers.length,\n  stoppedContainers: stoppedContainers.length\n};\n\n// Return processed data\nreturn {\n  json: {\n    summary,\n    containers: processedContainers,\n    runningContainers,\n    stoppedContainers\n  }\n};"
+      },
+      "name": "Process Container Data",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "filePath": "/home/node/.n8n/container-state.json",
+        "propertyName": "previousState"
+      },
+      "name": "Load Previous State",
+      "type": "n8n-nodes-base.readBinaryFile",
+      "typeVersion": 1,
+      "position": [
+        900,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Get current container data\nconst currentData = $node[\"Process Container Data\"].json;\nlet previousData = null;\n\n// Try to parse previous state\ntry {\n  if (items[0].binary && items[0].binary.previousState) {\n    const previousStateStr = Buffer.from(items[0].binary.previousState.data, 'base64').toString();\n    previousData = JSON.parse(previousStateStr);\n  }\n} catch (error) {\n  console.log('Error parsing previous state:', error.message);\n}\n\n// Handle first run (no previous data)\nif (!previousData) {\n  previousData = {\n    timestamp: new Date(0).toISOString(),\n    containers: []\n  };\n}\n\n// Return both current and previous data\nreturn {\n  json: {\n    current: currentData,\n    previous: previousData\n  }\n};"
+      },
+      "name": "Process Previous State",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Get current and previous data\nconst data = items[0].json;\nconst currentContainers = data.current.containers;\nconst previousContainers = data.previous.containers;\n\n// Initialize changes object\nconst changes = {\n  newlyStopped: [],\n  newlyStarted: [],\n  unchanged: []\n};\n\n// Find containers that were running but are now stopped\nfor (const prevContainer of previousContainers) {\n  if (prevContainer.status === 'running') {\n    const currentContainer = currentContainers.find(c => c.name === prevContainer.name);\n    \n    if (!currentContainer) {\n      changes.newlyStopped.push({ \n        name: prevContainer.name, \n        reason: 'removed',\n        previousImage: prevContainer.image\n      });\n    } else if (currentContainer.status !== 'running') {\n      changes.newlyStopped.push({ \n        name: prevContainer.name, \n        status: currentContainer.status,\n        image: currentContainer.image\n      });\n    }\n  }\n}\n\n// Find containers that are newly running\nfor (const currentContainer of currentContainers) {\n  if (currentContainer.status === 'running') {\n    const prevContainer = previousContainers.find(c => c.name === currentContainer.name);\n    \n    if (!prevContainer) {\n      changes.newlyStarted.push({ \n        name: currentContainer.name, \n        reason: 'new',\n        image: currentContainer.image\n      });\n    } else if (prevContainer.status !== 'running') {\n      changes.newlyStarted.push({ \n        name: currentContainer.name, \n        prevStatus: prevContainer.status,\n        image: currentContainer.image\n      });\n    }\n  }\n}\n\n// Add status changes to the data\ndata.statusChanges = changes;\n\n// Return updated data\nreturn { json: data };"
+      },
+      "name": "Detect Status Changes",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Get container data\nconst data = items[0].json;\nconst containers = data.current.containers;\n\n// Prepare containers for update check\n// We'll process them in batches to avoid rate limiting\nconst batchSize = 5;\nconst batches = [];\n\nfor (let i = 0; i < containers.length; i += batchSize) {\n  batches.push(containers.slice(i, i + batchSize));\n}\n\n// Return batches for processing\nreturn batches.map(batch => {\n  return {\n    json: {\n      batch,\n      originalData: data\n    }\n  };\n});"
+      },
+      "name": "Prepare Update Checks",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        1560,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://hub.docker.com/v2/repositories/{{$json.imageName}}/tags/?name={{$json.imageTag}}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "allowUnauthorizedCerts": true,
+          "ignoreResponseCode": true
+        }
+      },
+      "name": "Check Docker Hub Updates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        1780,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Initialize updates array\nconst updates = [];\nconst batch = items[0].json.batch;\nconst originalData = items[0].json.originalData;\n\n// Process each container in the batch\nfor (let i = 0; i < batch.length; i++) {\n  const container = batch[i];\n  const response = items[i].json;\n  \n  let updateAvailable = false;\n  let latestVersion = 'unknown';\n  \n  // Check if we got a valid response\n  if (response && response.results && response.results.length > 0) {\n    latestVersion = response.results[0].name;\n    \n    // Simple version comparison (can be enhanced for semantic versioning)\n    if (latestVersion !== container.imageTag && latestVersion !== 'latest') {\n      updateAvailable = true;\n    }\n  }\n  \n  // Add update info to the container\n  container.updateAvailable = updateAvailable;\n  container.latestVersion = latestVersion;\n  \n  // Add to updates list if update is available\n  if (updateAvailable) {\n    updates.push({\n      container: container.name,\n      currentVersion: container.imageTag,\n      latestVersion: latestVersion,\n      image: container.image\n    });\n  }\n}\n\n// Add updates to the original data\nif (!originalData.updates) {\n  originalData.updates = [];\n}\n\noriginalData.updates = originalData.updates.concat(updates);\n\n// Return the updated data\nreturn { json: originalData };"
+      },
+      "name": "Process Update Results",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        2000,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "mergeByIndex"
+      },
+      "name": "Merge Update Results",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2,
+      "position": [
+        2220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Get the merged data\nconst data = items[0].json;\n\n// Add update summary to the data\ndata.current.summary.updatesAvailable = data.updates.length;\n\n// Return the final data\nreturn { json: data };"
+      },
+      "name": "Finalize Update Checks",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        2440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Get the data\nconst data = items[0].json;\nconst summary = data.current.summary;\nconst statusChanges = data.statusChanges;\nconst updates = data.updates;\nconst containers = data.current.containers;\n\n// Format timestamp\nconst timestamp = new Date(summary.timestamp).toLocaleString('en-US', {\n  timeZone: 'America/Los_Angeles',\n  year: 'numeric',\n  month: 'short',\n  day: 'numeric',\n  hour: '2-digit',\n  minute: '2-digit'\n});\n\n// Generate HTML\nconst html = `\n<!DOCTYPE html>\n<html>\n<head>\n  <style>\n    body { font-family: Arial, sans-serif; }\n    .container { max-width: 800px; margin: 0 auto; }\n    .header { background-color: #2c3e50; color: white; padding: 20px; }\n    .section { margin: 20px 0; padding: 15px; border: 1px solid #ddd; border-radius: 5px; }\n    .summary { display: flex; justify-content: space-between; }\n    .summary-item { text-align: center; padding: 10px; }\n    .status-running { color: green; }\n    .status-stopped { color: red; }\n    .update-available { color: orange; }\n    table { width: 100%; border-collapse: collapse; }\n    th, td { padding: 8px; text-align: left; border-bottom: 1px solid #ddd; }\n    th { background-color: #f2f2f2; }\n  </style>\n</head>\n<body>\n  <div class=\"container\">\n    <div class=\"header\">\n      <h1>Homelab Infrastructure Report</h1>\n      <p>Generated on ${timestamp}</p>\n    </div>\n    \n    <div class=\"section summary\">\n      <div class=\"summary-item\">\n        <h3>${summary.totalContainers}</h3>\n        <p>Total Containers</p>\n      </div>\n      <div class=\"summary-item\">\n        <h3 class=\"status-running\">${summary.runningContainers}</h3>\n        <p>Running</p>\n      </div>\n      <div class=\"summary-item\">\n        <h3 class=\"status-stopped\">${summary.stoppedContainers}</h3>\n        <p>Stopped</p>\n      </div>\n      <div class=\"summary-item\">\n        <h3 class=\"update-available\">${summary.updatesAvailable}</h3>\n        <p>Updates Available</p>\n      </div>\n    </div>\n    \n    ${statusChanges.newlyStopped.length || statusChanges.newlyStarted.length ? `\n    <div class=\"section\">\n      <h2>Status Changes</h2>\n      \n      ${statusChanges.newlyStopped.length ? `\n      <h3>Newly Stopped Containers</h3>\n      <table>\n        <tr>\n          <th>Container</th>\n          <th>Current Status</th>\n          <th>Image</th>\n        </tr>\n        ${statusChanges.newlyStopped.map(container => `\n        <tr>\n          <td>${container.name}</td>\n          <td>${container.reason || container.status}</td>\n          <td>${container.image || container.previousImage}</td>\n        </tr>\n        `).join('')}\n      </table>\n      ` : ''}\n      \n      ${statusChanges.newlyStarted.length ? `\n      <h3>Newly Started Containers</h3>\n      <table>\n        <tr>\n          <th>Container</th>\n          <th>Previous Status</th>\n          <th>Image</th>\n        </tr>\n        ${statusChanges.newlyStarted.map(container => `\n        <tr>\n          <td>${container.name}</td>\n          <td>${container.reason || container.prevStatus}</td>\n          <td>${container.image}</td>\n        </tr>\n        `).join('')}\n      </table>\n      ` : ''}\n    </div>\n    ` : ''}\n    \n    ${updates.length ? `\n    <div class=\"section\">\n      <h2>Updates Available</h2>\n      <table>\n        <tr>\n          <th>Container</th>\n          <th>Current Version</th>\n          <th>Latest Version</th>\n          <th>Image</th>\n        </tr>\n        ${updates.map(update => `\n        <tr>\n          <td>${update.container}</td>\n          <td>${update.currentVersion}</td>\n          <td>${update.latestVersion}</td>\n          <td>${update.image}</td>\n        </tr>\n        `).join('')}\n      </table>\n    </div>\n    ` : ''}\n    \n    <div class=\"section\">\n      <h2>All Containers</h2>\n      <table>\n        <tr>\n          <th>Container</th>\n          <th>Image</th>\n          <th>Status</th>\n          <th>Updates</th>\n        </tr>\n        ${containers.map(container => `\n        <tr>\n          <td>${container.name}</td>\n          <td>${container.image}</td>\n          <td class=\"status-${container.status === 'running' ? 'running' : 'stopped'}\">${container.status}</td>\n          <td>${container.updateAvailable ? '⚠️ Update Available' : '✅ Up to date'}</td>\n        </tr>\n        `).join('')}\n      </table>\n    </div>\n  </div>\n</body>\n</html>\n`;\n\n// Return the HTML report\nreturn {\n  json: {\n    ...data,\n    html\n  }\n};"
+      },
+      "name": "Generate HTML Report",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        2660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "homelab-monitor@sellingtron.com",
+        "fromName": "Homelab Monitor",
+        "toEmail": "sellington011@gmail.com",
+        "subject": "=Homelab Infrastructure Report - {{$json.current.summary.reportType}} - {{$json.current.summary.timestamp}}",
+        "text": "",
+        "html": "={{$json.html}}",
+        "options": {}
+      },
+      "name": "Send Email Report",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 1,
+      "position": [
+        2880,
+        300
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "1",
+          "name": "OpenRoute SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "// Get current data\nconst data = items[0].json;\n\n// Prepare state to save\nconst stateToSave = {\n  timestamp: data.current.summary.timestamp,\n  containers: data.current.containers\n};\n\n// Convert to string\nconst stateStr = JSON.stringify(stateToSave, null, 2);\n\n// Return as binary data\nreturn {\n  json: {\n    success: true\n  },\n  binary: {\n    data: {\n      data: Buffer.from(stateStr).toString('base64'),\n      mimeType: 'application/json',\n      fileName: 'container-state.json'\n    }\n  }\n};"
+      },
+      "name": "Prepare State for Storage",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        3100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "filePath": "/home/node/.n8n/container-state.json",
+        "fileName": "container-state.json",
+        "options": {}
+      },
+      "name": "Save Current State",
+      "type": "n8n-nodes-base.writeBinaryFile",
+      "typeVersion": 1,
+      "position": [
+        3320,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule - Morning Check": {
+      "main": [
+        [
+          {
+            "node": "Merge Triggers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule - Evening Check": {
+      "main": [
+        [
+          {
+            "node": "Merge Triggers",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Schedule - Night Check": {
+      "main": [
+        [
+          {
+            "node": "Merge Triggers",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Merge Triggers",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Merge Triggers": {
+      "main": [
+        [
+          {
+            "node": "Get Container Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Container Data": {
+      "main": [
+        [
+          {
+            "node": "Process Container Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Container Data": {
+      "main": [
+        [
+          {
+            "node": "Load Previous State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Previous State": {
+      "main": [
+        [
+          {
+            "node": "Process Previous State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Previous State": {
+      "main": [
+        [
+          {
+            "node": "Detect Status Changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect Status Changes": {
+      "main": [
+        [
+          {
+            "node": "Prepare Update Checks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Update Checks": {
+      "main": [
+        [
+          {
+            "node": "Check Docker Hub Updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Docker Hub Updates": {
+      "main": [
+        [
+          {
+            "node": "Process Update Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Update Results": {
+      "main": [
+        [
+          {
+            "node": "Merge Update Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Update Results": {
+      "main": [
+        [
+          {
+            "node": "Finalize Update Checks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finalize Update Checks": {
+      "main": [
+        [
+          {
+            "node": "Generate HTML Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate HTML Report": {
+      "main": [
+        [
+          {
+            "node": "Send Email Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email Report": {
+      "main": [
+        [
+          {
+            "node": "Prepare State for Storage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare State for Storage": {
+      "main": [
+        [
+          {
+            "node": "Save Current State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
